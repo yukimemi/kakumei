@@ -42,6 +42,8 @@ const FATAL: readonly Denial[] = ["noRoom", "roomFull", "removed"];
 const PONG_MS = 4000;
 /** A sound this late would land on top of the next one. */
 const TOO_LATE_MS = 150;
+/** From the first beep of a sound check to the end of the last. */
+const SOUNDCHECK_MS = 2000;
 
 let nextKey = 1;
 
@@ -283,7 +285,11 @@ export class RoomClient {
         break;
       case "soundcheck": {
         const audio = getAudio();
-        if (audio) playSoundcheck(audio, contextTimeAt(audio, this.clock.toLocal(message.at)));
+        if (audio) {
+          const at = this.clock.toLocal(message.at);
+          holdAudio(at + SOUNDCHECK_MS);
+          playSoundcheck(audio, contextTimeAt(audio, at));
+        }
         break;
       }
       case "tune":
