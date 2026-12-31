@@ -1,6 +1,6 @@
 import { Bgm } from "../audio/bgm.ts";
 import { playChirp, playEffect, playMyTurn, playSoundcheck } from "../audio/effects.ts";
-import { contextTimeAt, getAudio, unlockAudio } from "../audio/engine.ts";
+import { contextTimeAt, getAudio, holdAudio, unlockAudio } from "../audio/engine.ts";
 import { Mic } from "../audio/mic.ts";
 import { type Banner, celebrate, stageEvent } from "../fx/director.ts";
 import type { Card } from "../game/cards.ts";
@@ -171,9 +171,12 @@ export class RoomClient {
     this.bgm.hushUntil(endsAt);
     this.announce("🎤 音を合わせています。静かに…", left + 6000);
     const audio = getAudio();
-    if (audio)
+    if (audio) {
+      // Replacing the context would drop these chirps.
+      holdAudio(this.clock.toLocal(endsAt));
       for (const { id, at } of slots)
         if (id === you) playChirp(audio, contextTimeAt(audio, this.clock.toLocal(at)));
+    }
     const { mic } = this;
     if (!mic) return;
     this.measureTimer = window.setTimeout(async () => {

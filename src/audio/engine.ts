@@ -21,6 +21,8 @@ const PACE_CHECK_MS = 500;
 /** Rebuilding interrupts the music, so a phone it does not help gets longer breaks. */
 let rebuildPause = 15_000;
 let rebuildAfter = 0;
+/** Sounds already queued on the context that a rebuild would throw away. */
+let heldUntil = 0;
 
 const announceState = () => {
   for (const listener of stateListeners) listener();
@@ -76,14 +78,16 @@ function rebuildWhenOff() {
   // The recording is timed against the context it was opened on.
   if (!running || capturing) return pace.reset();
   const now = performance.now();
-  if (!pace.isOff(running.ctx.currentTime, now / 1000) || now < rebuildAfter) return;
+  if (!pace.isOff(running.ctx.currentTime, now / 1000) || now < rebuildAfter || now < heldUntil) return;
   rebuildAfter = now + rebuildPause;
   rebuildPause *= 2;
   pace.reset();
+  // Larger buffers, in case the phone was merely too busy for small ones.
+  // Built before the old one closes: a phone out of contexts keeps playing slow.
+  const next = build("balanced");
   running.ctx.onstatechange = null;
   void running.ctx.close();
-  // Larger buffers, in case the phone was merely too busy for small ones.
-  audio = build("balanced");
+  audio = next;
   applyVolumes();
   // Without a tap iOS may refuse; the next one unlocks it.
   unlockAudio();
@@ -104,6 +108,11 @@ export function unlockAudio() {
     skew = null;
     void audio.ctx.resume();
   }
+}
+
+/** Keeps the current context until `localTime` (`performance.now()` ms), for sounds already scheduled on it. */
+export function holdAudio(localTime: number) {
+  heldUntil = Math.max(heldUntil, localTime);
 }
 
 export function setCapturing(on: boolean) {
