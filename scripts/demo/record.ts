@@ -142,7 +142,7 @@ async function serve(seed: number, port: number, storage: string, own: (child: C
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
   for (let i = 0; i < 300; i++) {
-    if (child.exitCode !== null) break;
+    if (exited(child)) break;
     const up = await fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false);
     if (up) return;
     await wait(200);
@@ -150,8 +150,13 @@ async function serve(seed: number, port: number, storage: string, own: (child: C
   throw new Error(`wrangler dev did not come up:\n${output}`);
 }
 
+/** A child killed by a signal keeps `exitCode` null and sets `signalCode` instead. */
+function exited(child: ChildProcess) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
 function stop(child: ChildProcess) {
-  if (child.exitCode !== null) return Promise.resolve();
+  if (exited(child)) return Promise.resolve();
   const closed = new Promise((done) => child.once("close", done));
   // wrangler leaves workerd behind on Windows unless the whole tree goes.
   if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
@@ -187,16 +192,18 @@ async function film(page: Page, dir: string): Promise<() => Promise<Frame[]>> {
   const cdp = await page.context().newCDPSession(page);
   const frames: Frame[] = [];
   const writes: Promise<void>[] = [];
+  let failure: unknown = null;
   cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
     const file = join(dir, `${String(frames.length).padStart(6, "0")}.png`);
     frames.push({ at: (metadata.timestamp ?? Date.now() / 1000) * 1000, file });
-    writes.push(writeFile(file, Buffer.from(data, "base64")));
+    writes.push(writeFile(file, Buffer.from(data, "base64")).catch((error) => void (failure ??= error)));
     cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
   await cdp.send("Page.startScreencast", { format: "png", maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height });
   return async () => {
     await cdp.send("Page.stopScreencast");
     await Promise.all(writes);
+    if (failure) throw failure;
     return frames;
   };
 }
@@ -269,6 +276,7 @@ async function main() {
     try {
       const page = context.pages()[0] ?? (await context.newPage());
       const errors: string[] = [];
+      page.on("crash", () => errors.push("the page crashed"));
       page.on("pageerror", (error) => errors.push(error.message));
       const phones = PHONES.map((_, i) => new Phone(page, i));
       const events: TimedEvent[] = [];
@@ -304,11 +312,13 @@ async function main() {
         await phones[phone].turn(hand);
         await act(phones[phone], message, hand);
       }
-      // A dead browser hears nothing more, so the wait needs a way out.
       const deadline = Date.now() + 60_000;
       while (events.at(-1)?.type !== "over") {
-        if (page.isClosed()) throw new Error("the browser closed before the round was over");
-        if (Date.now() > deadline) throw new Error("the round never reached its end");
+        if (errors.length) throw new Error(`the page threw: ${errors.join("; ")}`);
+        const down = children.find(exited);
+        if (down)
+          throw new Error(`wrangler dev exited (${down.exitCode ?? down.signalCode}) before the round was over`);
+        if (Date.now() > deadline) throw new Error("the round never ended: no `over` within 60s of the last tap");
         await wait(50);
       }
       const parts = scenes(events);
