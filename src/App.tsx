@@ -27,7 +27,7 @@ function Session({ client, onEnter }: { client: RoomClient; onEnter: (code: stri
   }, [client]);
   useEffect(() => {
     // A room that turned us away is not one to come back to.
-    if (reason === "removed" || reason === "noRoom") {
+    if (reason) {
       setPrefs({ lastRoom: null });
       history.replaceState(null, "", "/");
     }

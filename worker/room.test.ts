@@ -3,6 +3,7 @@ import type { ClientMessage } from "../src/game/protocol.ts";
 import {
   createRoom,
   drop,
+  finishTuning,
   handle,
   join,
   nextAction,
@@ -172,16 +173,23 @@ describe("room", () => {
   it("tunes phones one at a time, and never over a live round", () => {
     const room = createRoom("1234", 0);
     const a = seat(room, "a");
-    expect(planTuning(room, 0)).toBe("tooFew");
+    expect(planTuning(room, a, 0)).toBe("tooFew");
     const b = seat(room, "b");
     must(room, a, { t: "addBot" });
-    const plan = planTuning(room, 0);
+    const plan = planTuning(room, a, 0);
     if (typeof plan === "string") throw new Error(plan);
     expect(plan.slots.map((s) => s.id)).toEqual([a, b, a, b]);
+    // One run at a time, and only its listener has a say in the outcome.
+    expect(planTuning(room, b, 1)).toBe("tuning");
+    expect(finishTuning(room, b, { [a]: 99 }, plan.endsAt)).toBe("badMessage");
+    expect(finishTuning(room, a, { [a]: 5, [b]: "x", p9: 1 }, plan.endsAt)).toEqual(
+      new Map([[a, 5], [b, null]]),
+    );
+    expect(finishTuning(room, a, {}, plan.endsAt)).toBe("badMessage");
     must(room, a, { t: "start" });
-    expect(planTuning(room, 0)).toBe("playing");
+    expect(planTuning(room, a, 0)).toBe("playing");
     must(room, a, { t: "pause" });
-    expect(planTuning(room, 0)).not.toBe("playing");
+    expect(planTuning(room, a, 0)).not.toBe("playing");
   });
 
   it("gives out points and starts the next round with an exchange", () => {

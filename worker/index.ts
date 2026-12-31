@@ -3,6 +3,7 @@ import type { ClientMessage, ServerMessage } from "../src/game/protocol.ts";
 import {
   createRoom,
   drop,
+  finishTuning,
   handle,
   join,
   nextAction,
@@ -119,24 +120,22 @@ export class Room extends DurableObject<Env> {
     }
 
     if (message.t === "tune") {
-      const plan = planTuning(room, now);
+      const plan = planTuning(room, id, now);
       if (typeof plan === "string") return send(ws, { t: "denied", reason: plan });
       for (const peer of this.ctx.getWebSockets())
         if (peer.deserializeAttachment()) send(peer, { t: "tune", listener: id, ...plan });
-      return;
+      return this.save();
     }
 
     if (message.t === "tuned") {
-      const shifts = new Map(Object.entries(message.shifts ?? {}));
-      const missed = room.players
-        .filter((p) => p.connected && !Number.isFinite(shifts.get(p.id)))
-        .map((p) => p.name);
+      const shifts = finishTuning(room, id, message.shifts, now);
+      if (typeof shifts === "string") return send(ws, { t: "denied", reason: shifts });
+      const missed = room.players.filter((p) => shifts.get(p.id) === null).map((p) => p.name);
       for (const peer of this.ctx.getWebSockets()) {
-        const to = peer.deserializeAttachment() as string | null;
-        const shift = to ? shifts.get(to) : undefined;
-        if (to) send(peer, { t: "tuned", shift: Number.isFinite(shift) ? shift! : null, missed });
+        const shift = shifts.get((peer.deserializeAttachment() as string | null) ?? "");
+        if (shift !== undefined) send(peer, { t: "tuned", shift, missed });
       }
-      return;
+      return this.save();
     }
 
     const result = handle(room, id, message, now, random);

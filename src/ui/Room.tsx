@@ -17,6 +17,7 @@ const NOTICES: Partial<Record<Denial, string>> = {
   notHost: "親だけが操作できます",
   paused: "中断中です",
   playing: "勝負を中断してから試してください",
+  tuning: "いま音を合わせているところです",
 };
 
 export function Room({ client }: { client: RoomClient }) {
@@ -137,7 +138,8 @@ function Settings({
           onChange={(v) => setPrefs({ audioOffset: v })}
         />
         <p className="hint">ほかのスマホより遅れて聞こえたら右へ、先に鳴ったら左へ。</p>
-        <SyncTools client={client} busy={tuning} />
+        {/* The dialog sits above the progress message, so get out of its way. */}
+        <SyncTools client={client} busy={tuning} onTune={onClose} />
         <form method="dialog" className="buttons">
           <button
             type="button"

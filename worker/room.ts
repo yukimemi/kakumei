@@ -39,6 +39,8 @@ import { DEFAULT_RULES, mergeRules, type Rules } from "../src/game/rules.ts";
 const DROPPED_MS = 20_000;
 /** Room for one late chirp before the next phone's. */
 const TUNING_SLOT_MS = 1300;
+/** How long the listener may take to work out the result. */
+const TUNING_GRACE_MS = 10_000;
 const BOT_NAMES = ["タロウ", "ハナコ", "ゴン", "モモ", "キング", "ミケ", "ハチ"];
 
 interface Player {
@@ -77,6 +79,8 @@ export interface RoomState {
   thinkMs: number;
   /** Absent in rooms stored before pausing existed. */
   paused?: { by: string; at: number } | null;
+  /** The tuning run in progress; only its listener may report a result. */
+  tuning?: { listener: string; phones: string[]; endsAt: number } | null;
 }
 
 export interface Update {
@@ -387,14 +391,37 @@ export function tick(room: RoomState, now: number, rng: () => number): Update | 
 /** Has every connected phone chirp alone, twice, while `listener` records. */
 export function planTuning(
   room: RoomState,
+  listener: string,
   now: number,
 ): { slots: TuningSlot[]; endsAt: number } | Denial {
   if (isRunning(room) && !room.paused) return "playing";
-  const phones = room.players.filter((p) => p.connected);
+  if (room.tuning && now < room.tuning.endsAt + TUNING_GRACE_MS) return "tuning";
+  const phones = room.players.filter((p) => p.connected).map((p) => p.id);
   if (phones.length < 2) return "tooFew";
   const start = now + 1200;
-  const slots = [...phones, ...phones].map(({ id }, i) => ({ id, at: start + i * TUNING_SLOT_MS }));
-  return { slots, endsAt: start + slots.length * TUNING_SLOT_MS };
+  const slots = [...phones, ...phones].map((id, i) => ({ id, at: start + i * TUNING_SLOT_MS }));
+  const endsAt = start + slots.length * TUNING_SLOT_MS;
+  room.tuning = { listener, phones, endsAt };
+  return { slots, endsAt };
+}
+
+/** Closes the run; a phone the listener missed maps to null. */
+export function finishTuning(
+  room: RoomState,
+  id: string,
+  shifts: unknown,
+  now: number,
+): Map<string, number | null> | Denial {
+  const { tuning } = room;
+  if (tuning?.listener !== id || now > tuning.endsAt + TUNING_GRACE_MS) return "badMessage";
+  room.tuning = null;
+  const reported = new Map(Object.entries(shifts ?? {}));
+  return new Map(
+    tuning.phones.map((phone) => {
+      const shift: unknown = reported.get(phone);
+      return [phone, typeof shift === "number" && Number.isFinite(shift) ? shift : null];
+    }),
+  );
 }
 
 /** What one player is allowed to see. */

@@ -115,6 +115,7 @@ export type Denial =
   | "tooFew"
   | "paused"
   | "playing"
+  | "tuning"
   | "badMessage";
 
 export type ServerMessage =

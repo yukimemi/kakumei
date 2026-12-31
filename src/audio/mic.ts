@@ -16,8 +16,14 @@ const TAP = `registerProcessor("tap", class extends AudioWorkletProcessor {
 let tapReady: Promise<void> | null = null;
 
 function loadTap(ctx: AudioContext) {
-  const url = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
-  tapReady ??= ctx.audioWorklet.addModule(url);
+  if (!tapReady) {
+    const url = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
+    tapReady = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    // A failed load must not spoil the next try.
+    tapReady.catch(() => {
+      tapReady = null;
+    });
+  }
   return tapReady;
 }
 
@@ -45,15 +51,17 @@ export class Mic {
 
   static async open(audio: Audio): Promise<Mic> {
     setCapturing(true);
+    let stream: MediaStream | null = null;
     try {
       // Voice processing would erase the very sounds we are listening for.
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       await audio.ctx.resume();
       await loadTap(audio.ctx);
       return new Mic(audio, stream);
     } catch (error) {
+      for (const track of stream?.getTracks() ?? []) track.stop();
       setCapturing(false);
       throw error;
     }
