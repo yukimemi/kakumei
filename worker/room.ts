@@ -274,6 +274,9 @@ export function handle(
   const isHost = actingHost(room)?.id === id;
   const { game } = room;
   const seat = seatOf(room, id);
+  // Card sounds would drown out the phones still waiting to be measured.
+  if ((message.t === "start" || message.t === "resume") && room.tuning && now < room.tuning.endsAt)
+    return "tuning";
 
   switch (message.t) {
     case "sound": {

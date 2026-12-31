@@ -181,6 +181,7 @@ describe("room", () => {
     expect(plan.slots.map((s) => s.id)).toEqual([a, b, a, b]);
     // One run at a time, and only its listener has a say in the outcome.
     expect(planTuning(room, b, 1)).toBe("tuning");
+    expect(handle(room, a, { t: "start" }, 1, rng)).toBe("tuning");
     expect(finishTuning(room, b, { [a]: 99 }, plan.endsAt)).toBe("badMessage");
     expect(finishTuning(room, a, { [a]: 5, [b]: "x", p9: 1 }, plan.endsAt)).toEqual(
       new Map([[a, 5], [b, null]]),

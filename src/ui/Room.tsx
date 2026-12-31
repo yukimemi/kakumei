@@ -68,12 +68,12 @@ export function Room({ client }: { client: RoomClient }) {
       <div id="flash" className="flash" />
       <ParticleCanvas />
       {banner && <BannerView key={banner.key} banner={banner} />}
+      {view?.paused && <Paused client={client} view={view} by={view.paused.by} />}
       {notice && NOTICES[notice.reason] && (
         <p key={notice.key} className="toast" role="status">
           {NOTICES[notice.reason]}
         </p>
       )}
-      {view?.paused && <Paused client={client} view={view} by={view.paused.by} />}
       {panel && (
         <Settings client={client} tuning={tuning?.live ?? false} onClose={() => setPanel(false)} />
       )}

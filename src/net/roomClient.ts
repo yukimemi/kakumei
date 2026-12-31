@@ -158,6 +158,8 @@ export class RoomClient {
   private startTuning({ listener, slots, endsAt }: Extract<ServerMessage, { t: "tune" }>) {
     const you = this.snapshot.view?.you;
     const left = endsAt - this.clock.now();
+    // Somebody else got to listen; an open microphone would skew our own chirp.
+    if (listener !== you) this.closeMic();
     this.bgm.hushUntil(endsAt);
     this.announce("🎤 音を合わせています。静かに…", left + 6000);
     const audio = getAudio();
@@ -165,7 +167,7 @@ export class RoomClient {
       for (const { id, at } of slots)
         if (id === you) playChirp(audio, contextTimeAt(audio, this.clock.toLocal(at)));
     const { mic } = this;
-    if (listener !== you || !mic) return;
+    if (!mic) return;
     this.measureTimer = window.setTimeout(async () => {
       const shifts = await mic.measure(slots, (at) => this.clock.toLocal(at));
       if (this.mic !== mic) return;
