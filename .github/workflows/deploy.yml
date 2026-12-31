@@ -29,7 +29,9 @@ jobs:
         run: |
           deploy=true
           if [ "$GITHUB_EVENT_NAME" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            git diff --name-only "$BEFORE" "$GITHUB_SHA" \
+            # Without renames, a file moved into an ignored path still lists
+            # the path it left.
+            git diff --name-only --no-renames "$BEFORE" "$GITHUB_SHA" \
               | grep -vE '\.md$|^assets/|^scripts/demo/|^\.github/workflows/demo\.yml$' \
               | grep -q . || deploy=false
           fi
@@ -46,8 +48,12 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
+      # Runs can reach the queue out of push order, since each first waits on
+      # its own `changes` job. Deploying main as it is now, not the commit that
+      # started the run, means a late run can never roll production back.
       - uses: actions/checkout@v7.0.1
         with:
+          ref: main
           persist-credentials: false
       - uses: pnpm/action-setup@v6.1.1
       - uses: actions/setup-node@v7.2.0
