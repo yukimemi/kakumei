@@ -29,6 +29,7 @@ import {
   type TableView,
   type TimedEvent,
   type Track,
+  type TuningSlot,
   TURN_LIMITS,
   type TurnLimit,
 } from "../src/game/protocol.ts";
@@ -36,6 +37,10 @@ import { DEFAULT_RULES, mergeRules, type Rules } from "../src/game/rules.ts";
 
 /** How long the table waits for someone who dropped before the CPU steps in. */
 const DROPPED_MS = 20_000;
+/** Room for one late chirp before the next phone's. */
+const TUNING_SLOT_MS = 1300;
+/** How long the listener may take to work out the result. */
+const TUNING_GRACE_MS = 10_000;
 const BOT_NAMES = ["タロウ", "ハナコ", "ゴン", "モモ", "キング", "ミケ", "ハチ"];
 
 interface Player {
@@ -72,6 +77,10 @@ export interface RoomState {
   /** When the current choice opened, and how long a CPU mulls it over. */
   openedAt: number;
   thinkMs: number;
+  /** Absent in rooms stored before pausing existed. */
+  paused?: { by: string; at: number } | null;
+  /** The tuning run in progress; only its listener may report a result. */
+  tuning?: { listener: string; phones: string[]; endsAt: number } | null;
 }
 
 export interface Update {
@@ -265,6 +274,9 @@ export function handle(
   const isHost = actingHost(room)?.id === id;
   const { game } = room;
   const seat = seatOf(room, id);
+  // Card sounds would drown out the phones still waiting to be measured.
+  if ((message.t === "start" || message.t === "resume") && room.tuning && now < room.tuning.endsAt)
+    return "tuning";
 
   switch (message.t) {
     case "sound": {
@@ -294,13 +306,30 @@ export function handle(
       return isRunning(room) ? QUIET : start(room, now, rng);
     case "lobby":
       if (!isHost) return "notHost";
-      if (isRunning(room)) return QUIET;
+      if (isRunning(room)) {
+        // An abandoned round never happened: no points, same titles.
+        room.round--;
+        room.players = room.players.filter((p) => !p.leaving);
+      }
+      room.paused = null;
       room.game = null;
       setTrack(room, "lobby", Math.max(now + LEAD_MS, room.busyUntil));
+      return QUIET;
+    case "pause":
+      if (isRunning(room)) room.paused ??= { by: id, at: now };
+      return QUIET;
+    case "resume":
+      if (room.paused) {
+        // Nobody's clock ran while the table was on hold.
+        room.openedAt += now - room.paused.at;
+        for (const player of room.players) if (!player.connected) player.droppedAt = now;
+        room.paused = null;
+      }
       return QUIET;
     case "play":
     case "pass":
     case "choose": {
+      if (room.paused) return "paused";
       if (!game || seat < 0) return "notYourTurn";
       if (message.t !== "pass" && !isCards(message.cards)) return "badCards";
       const events =
@@ -329,7 +358,7 @@ export interface NextAction {
 export function nextAction(room: RoomState): NextAction | null {
   const { game } = room;
   // With every phone gone there is nobody to play for.
-  if (!game || !room.players.some((p) => p.connected)) return null;
+  if (!game || room.paused || !room.players.some((p) => p.connected)) return null;
   let soonest: NextAction | null = null;
   for (const seat of waitingSeats(game)) {
     const player = room.players.find((p) => p.id === game.seats[seat].id);
@@ -360,6 +389,42 @@ export function tick(room: RoomState, now: number, rng: () => number): Update | 
     if (player) player.auto = true;
   }
   return advance(room, game, actForSeat(game, action.seat, rng), now, rng);
+}
+
+/** Has every connected phone chirp alone, twice, while `listener` records. */
+export function planTuning(
+  room: RoomState,
+  listener: string,
+  now: number,
+): { slots: TuningSlot[]; endsAt: number } | Denial {
+  if (isRunning(room) && !room.paused) return "playing";
+  if (room.tuning && now < room.tuning.endsAt + TUNING_GRACE_MS) return "tuning";
+  const phones = room.players.filter((p) => p.connected).map((p) => p.id);
+  if (phones.length < 2) return "tooFew";
+  const start = now + 1200;
+  const slots = [...phones, ...phones].map((id, i) => ({ id, at: start + i * TUNING_SLOT_MS }));
+  const endsAt = start + slots.length * TUNING_SLOT_MS;
+  room.tuning = { listener, phones, endsAt };
+  return { slots, endsAt };
+}
+
+/** Closes the run; a phone the listener missed maps to null. */
+export function finishTuning(
+  room: RoomState,
+  id: string,
+  shifts: unknown,
+  now: number,
+): Map<string, number | null> | Denial {
+  const { tuning } = room;
+  if (tuning?.listener !== id || now > tuning.endsAt + TUNING_GRACE_MS) return "badMessage";
+  room.tuning = null;
+  const reported = new Map(Object.entries(shifts ?? {}));
+  return new Map(
+    tuning.phones.map((phone) => {
+      const shift: unknown = reported.get(phone);
+      return [phone, typeof shift === "number" && Number.isFinite(shift) ? shift : null];
+    }),
+  );
 }
 
 /** What one player is allowed to see. */
@@ -407,6 +472,7 @@ export function viewFor(room: RoomState, id: string): RoomView {
     turnLimit: room.turnLimit,
     bgmMode: room.bgmMode,
     bgm: room.bgm,
+    paused: room.paused ? { by: room.paused.by } : null,
     orchestra: { index, size: index < 0 ? 0 : orchestra.length },
     table: game && tableFor(room, game, id),
   };
@@ -438,6 +504,8 @@ function tableFor(room: RoomState, game: Game, id: string): TableView {
     owes: debt ? { to: game.seats[debt.poor].id, count: debt.count } : null,
     waitingFor: waitingSeats(game).map((s) => game.seats[s].id),
     deadline:
-      room.turnLimit && game.phase !== "over" ? room.openedAt + room.turnLimit * 1000 : null,
+      room.turnLimit && game.phase !== "over" && !room.paused
+        ? room.openedAt + room.turnLimit * 1000
+        : null,
   };
 }

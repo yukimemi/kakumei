@@ -3,9 +3,11 @@ import type { ClientMessage, ServerMessage } from "../src/game/protocol.ts";
 import {
   createRoom,
   drop,
+  finishTuning,
   handle,
   join,
   nextAction,
+  planTuning,
   type RoomState,
   tick,
   type Update,
@@ -18,6 +20,8 @@ interface Env {
 
 /** Rooms nobody has touched for this long give their code back. */
 const IDLE_MS = 6 * 60 * 60 * 1000;
+/** A paused round is a promise to come back to it. */
+const PAUSED_MS = 3 * 24 * 60 * 60 * 1000;
 
 function random(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
@@ -115,6 +119,25 @@ export class Room extends DurableObject<Env> {
       return;
     }
 
+    if (message.t === "tune") {
+      const plan = planTuning(room, id, now);
+      if (typeof plan === "string") return send(ws, { t: "denied", reason: plan });
+      for (const peer of this.ctx.getWebSockets())
+        if (peer.deserializeAttachment()) send(peer, { t: "tune", listener: id, ...plan });
+      return this.save();
+    }
+
+    if (message.t === "tuned") {
+      const shifts = finishTuning(room, id, message.shifts, now);
+      if (typeof shifts === "string") return send(ws, { t: "denied", reason: shifts });
+      const missed = room.players.filter((p) => shifts.get(p.id) === null).map((p) => p.name);
+      for (const peer of this.ctx.getWebSockets()) {
+        const shift = shifts.get((peer.deserializeAttachment() as string | null) ?? "");
+        if (shift !== undefined) send(peer, { t: "tuned", shift, missed });
+      }
+      return this.save();
+    }
+
     const result = handle(room, id, message, now, random);
     if (typeof result === "string") return send(ws, { t: "denied", reason: result });
     await this.commit(result);
@@ -169,7 +192,9 @@ export class Room extends DurableObject<Env> {
     const { room } = this;
     if (!room) return;
     await this.ctx.storage.put("room", room);
-    await this.ctx.storage.setAlarm(nextAction(room)?.at ?? Date.now() + IDLE_MS);
+    await this.ctx.storage.setAlarm(
+      nextAction(room)?.at ?? Date.now() + (room.paused ? PAUSED_MS : IDLE_MS),
+    );
   }
 }
 

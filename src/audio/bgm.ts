@@ -20,12 +20,16 @@ export class Bgm {
   private bus: GainNode | null = null;
   private nextStep = 0;
   private parts: readonly Part[] = [];
+  private paused = false;
+  /** Server time until which the band stays silent. */
+  private quietUntil = 0;
 
   constructor(clock: ServerClock) {
     this.clock = clock;
   }
 
   update(view: RoomView) {
+    this.paused = view.paused !== null;
     this.parts = partsFor(view.bgmMode, view.orchestra.index, view.orchestra.size);
     if (this.cue?.startAt !== view.bgm.startAt || this.cue.track !== view.bgm.track) {
       const audio = getAudio();
@@ -41,6 +45,10 @@ export class Bgm {
     const audio = getAudio();
     if (audio) this.release(audio.ctx.currentTime);
     this.cue = null;
+  }
+
+  hushUntil(at: number) {
+    this.quietUntil = at;
   }
 
   /** Briefly makes room for a big moment. */
@@ -65,8 +73,8 @@ export class Bgm {
   private tick() {
     const audio = getAudio();
     const { cue } = this;
-    if (!audio || !cue) {
-      // Suspended: rejoin on the beat rather than replaying what was missed.
+    if (!audio || !cue || this.paused || this.clock.now() < this.quietUntil) {
+      // Silent: rejoin on the beat rather than replaying what was missed.
       this.bus?.disconnect();
       this.bus = null;
       return;

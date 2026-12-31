@@ -68,12 +68,20 @@ export interface RoomView {
   turnLimit: TurnLimit;
   bgmMode: BgmMode;
   bgm: { track: Track; startAt: number };
+  /** Set while the round is on hold. */
+  paused: { by: string } | null;
   /** Your place in the phone orchestra; `size` 0 means you are silent. */
   orchestra: { index: number; size: number };
   table: TableView | null;
 }
 
 export type TimedEvent = GameEvent & { at: number };
+
+/** One phone's turn to chirp for the listener. */
+export interface TuningSlot {
+  id: string;
+  at: number;
+}
 
 export type ClientMessage =
   | { t: "hello"; token: string; name: string; avatar: string }
@@ -83,12 +91,19 @@ export type ClientMessage =
   | { t: "addBot" }
   | { t: "remove"; id: string }
   | { t: "start" }
+  /** Back to the lobby, abandoning the round if one is running. */
   | { t: "lobby" }
+  | { t: "pause" }
+  | { t: "resume" }
   | { t: "play"; cards: Card[] }
   | { t: "pass" }
   /** Answers an exchange, a 7-give or a 10-discard. */
   | { t: "choose"; cards: Card[] }
   | { t: "soundcheck" }
+  /** This phone's microphone is open; have everyone chirp in turn. */
+  | { t: "tune" }
+  /** What the listener worked out: ms each phone should play earlier. */
+  | { t: "tuned"; shifts: Record<string, number> }
   | { t: "leave" };
 
 export type Denial =
@@ -98,6 +113,9 @@ export type Denial =
   | "removed"
   | "notHost"
   | "tooFew"
+  | "paused"
+  | "playing"
+  | "tuning"
   | "badMessage";
 
 export type ServerMessage =
@@ -105,6 +123,9 @@ export type ServerMessage =
   /** Run each event at its `at`, then show `view` at `applyAt`. */
   | { t: "state"; view: RoomView; events: TimedEvent[]; applyAt: number }
   | { t: "soundcheck"; at: number }
+  | { t: "tune"; listener: string; slots: TuningSlot[]; endsAt: number }
+  /** `shift` is null for a phone the listener could not hear. */
+  | { t: "tuned"; shift: number | null; missed: string[] }
   | { t: "denied"; reason: Denial };
 
 /** Head start that lets every phone hear about an event before it plays. */
