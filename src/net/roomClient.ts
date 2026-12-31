@@ -1,0 +1,289 @@
+import { Bgm } from "../audio/bgm.ts";
+import { playEffect, playMyTurn, playSoundcheck } from "../audio/effects.ts";
+import { contextTimeAt, getAudio } from "../audio/engine.ts";
+import { type Banner, celebrate, stageEvent } from "../fx/director.ts";
+import type { Card } from "../game/cards.ts";
+import type { GameEvent, TrickPlay } from "../game/engine.ts";
+import type { ClientMessage, Denial, RoomView, ServerMessage, TimedEvent } from "../game/protocol.ts";
+import { getPrefs } from "../prefs.ts";
+import { ServerClock } from "./clock.ts";
+
+export interface PilePlay extends Pick<TrickPlay, "by" | "cards" | "kind"> {
+  key: number;
+}
+
+export interface Snapshot {
+  status: "connecting" | "online" | "closed";
+  /** Why the room is gone for good, once `closed`. */
+  reason: Denial | null;
+  view: RoomView | null;
+  pile: PilePlay[];
+  /** The pile is on its way off the table. */
+  sweeping: boolean;
+  /** Events are still playing out; `view` is about to change. */
+  busy: boolean;
+  banner: Banner | null;
+  notice: { key: number; reason: Denial } | null;
+  /** Cards somebody just handed you. */
+  gifts: readonly Card[];
+}
+
+interface Cue {
+  at: number;
+  run: () => void;
+}
+
+/** Reasons that end the connection instead of refusing one move. */
+const FATAL: readonly Denial[] = ["noRoom", "roomFull", "removed"];
+/** A socket this quiet after a ping is dead, whatever its state claims. */
+const PONG_MS = 4000;
+/** A sound this late would land on top of the next one. */
+const TOO_LATE_MS = 150;
+
+let nextKey = 1;
+
+/** One seat at one room: the socket, the shared clock and the cue sheet. */
+export class RoomClient {
+  readonly code: string;
+  readonly clock = new ServerClock();
+  private readonly bgm = new Bgm(this.clock);
+  private readonly listeners = new Set<() => void>();
+  private ws: WebSocket | null = null;
+  private retries = 0;
+  private retryTimer = 0;
+  private pingTimer = 0;
+  private pongTimer = 0;
+  private cues: Cue[] = [];
+  private cueTimer = 0;
+  private bannerTimer = 0;
+  private snapshot: Snapshot = {
+    status: "connecting",
+    reason: null,
+    view: null,
+    pile: [],
+    sweeping: false,
+    busy: false,
+    banner: null,
+    notice: null,
+    gifts: [],
+  };
+
+  constructor(code: string) {
+    this.code = code;
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  readonly getSnapshot = () => this.snapshot;
+
+  open() {
+    document.addEventListener("visibilitychange", this.wake);
+    this.set({ status: "connecting", reason: null });
+    this.connect();
+  }
+
+  close() {
+    document.removeEventListener("visibilitychange", this.wake);
+    this.hangUp();
+    this.set({ status: "closed" });
+  }
+
+  send(message: ClientMessage) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
+  }
+
+  private set(patch: Partial<Snapshot>) {
+    this.snapshot = { ...this.snapshot, ...patch };
+    for (const listener of this.listeners) listener();
+  }
+
+  private connect() {
+    clearTimeout(this.retryTimer);
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${scheme}://${location.host}/api/rooms/${this.code}/ws`);
+    this.ws = ws;
+    ws.onopen = () => {
+      this.retries = 0;
+      const { token, name, avatar } = getPrefs();
+      this.clock.reset();
+      // A quick burst settles the clock before the first card is played.
+      for (let i = 0; i < 8; i++) setTimeout(() => this.ping(ws), i * 90);
+      this.send({ t: "hello", token, name, avatar });
+      clearInterval(this.pingTimer);
+      this.pingTimer = window.setInterval(() => this.ping(ws), 8000);
+    };
+    ws.onmessage = ({ data }) => {
+      if (this.ws === ws) this.receive(JSON.parse(String(data)) as ServerMessage);
+    };
+    ws.onclose = () => this.lost(ws);
+  }
+
+  private lost(ws: WebSocket) {
+    if (this.ws !== ws) return;
+    this.ws = null;
+    clearInterval(this.pingTimer);
+    clearTimeout(this.pongTimer);
+    this.set({ status: "connecting" });
+    this.retryTimer = window.setTimeout(
+      () => this.connect(),
+      Math.min(5000, 300 * 2 ** this.retries++),
+    );
+  }
+
+  private ping(ws: WebSocket) {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ t: "ping", c: performance.now() } satisfies ClientMessage));
+    clearTimeout(this.pongTimer);
+    this.pongTimer = window.setTimeout(() => {
+      this.lost(ws);
+      ws.close();
+    }, PONG_MS);
+  }
+
+  /** Phones drop sockets while locked; come back the moment they wake. */
+  private wake = () => {
+    if (document.hidden || this.snapshot.status === "closed") return;
+    if (this.ws?.readyState === WebSocket.OPEN) this.ping(this.ws);
+    else if (!this.ws) this.connect();
+  };
+
+  private hangUp() {
+    const { ws } = this;
+    this.ws = null;
+    ws?.close();
+    this.bgm.stop();
+    this.cues = [];
+    clearTimeout(this.cueTimer);
+    clearTimeout(this.bannerTimer);
+    clearTimeout(this.retryTimer);
+    clearInterval(this.pingTimer);
+    clearTimeout(this.pongTimer);
+  }
+
+  private receive(message: ServerMessage) {
+    switch (message.t) {
+      case "pong":
+        clearTimeout(this.pongTimer);
+        this.clock.record(message.c, message.s, performance.now());
+        break;
+      case "state":
+        this.enqueue(message.view, message.events, message.applyAt);
+        break;
+      case "soundcheck": {
+        const audio = getAudio();
+        if (audio) playSoundcheck(audio, contextTimeAt(audio, this.clock.toLocal(message.at)));
+        break;
+      }
+      case "denied":
+        if (FATAL.includes(message.reason)) {
+          this.hangUp();
+          this.set({ status: "closed", reason: message.reason });
+        } else this.set({ notice: { key: nextKey++, reason: message.reason } });
+        break;
+    }
+  }
+
+  private enqueue(view: RoomView, events: TimedEvent[], applyAt: number) {
+    // Music follows the clock, not the cue sheet: it already knows its start.
+    this.bgm.update(view);
+    if (!this.snapshot.view) {
+      this.apply(view);
+      this.set({ status: "online", pile: pileOf(view) });
+      if (!events.length) return;
+    } else if (this.snapshot.status !== "online") {
+      // Whatever was missed while offline is history; start from the truth.
+      this.cues = [];
+      this.set({ status: "online", pile: pileOf(view), sweeping: false });
+    }
+
+    const audio = getAudio();
+    const now = this.clock.now();
+    for (const event of events) {
+      if (audio && event.at > now - TOO_LATE_MS) {
+        const at = contextTimeAt(audio, this.clock.toLocal(event.at));
+        const { index, size } = view.orchestra;
+        playEffect(audio, event, Math.max(at, audio.ctx.currentTime), { index, size });
+        if (event.type === "revolution") this.bgm.duck(at, 1.8);
+        if (event.type === "fallen") this.bgm.duck(at + 0.7, 1.2);
+      }
+    }
+    // A quiet update must not overtake events that are still playing out.
+    const floor = this.cues.at(-1)?.at ?? 0;
+    const cues = events.map((event): Cue => ({ at: event.at, run: () => this.perform(event, view) }));
+    cues.push({ at: Math.max(applyAt, floor), run: () => this.apply(view) });
+    this.cues.push(...cues);
+    this.cues.sort((a, b) => a.at - b.at);
+    this.runCues();
+  }
+
+  private runCues = () => {
+    clearTimeout(this.cueTimer);
+    const now = this.clock.now();
+    while (this.cues.length && this.cues[0].at <= now + 4) this.cues.shift()?.run();
+    const busy = this.cues.length > 0;
+    if (busy !== this.snapshot.busy) this.set({ busy });
+    if (busy) this.cueTimer = window.setTimeout(this.runCues, this.cues[0].at - now);
+  };
+
+  private perform(event: GameEvent, next: RoomView) {
+    const banner = stageEvent(event, next);
+    if (banner) {
+      clearTimeout(this.bannerTimer);
+      this.bannerTimer = window.setTimeout(() => this.set({ banner: null }), banner.ms);
+      this.set({ banner });
+    }
+    if (event.type === "play") {
+      const { by, cards, kind } = event;
+      const { pile, sweeping, view } = this.snapshot;
+      this.set({
+        pile: [...(sweeping ? [] : pile), { key: nextKey++, by, cards, kind }],
+        sweeping: false,
+        view: view && withoutCards(view, by, cards),
+        gifts: [],
+      });
+    } else if (event.type === "clear") {
+      this.set({ sweeping: true });
+    } else if (event.type === "deal") {
+      this.set({ pile: [], sweeping: false });
+    }
+  }
+
+  private apply(view: RoomView) {
+    const before = this.snapshot.view;
+    const held = before?.table?.hand;
+    const hand = view.table?.hand ?? [];
+    const sameRound = before?.round === view.round && held !== undefined && held.length > 0;
+    const gifts = sameRound ? hand.filter((c) => !held.includes(c)) : [];
+    this.set({ view, ...(gifts.length ? { gifts } : {}) });
+
+    const mustAct = view.table?.waitingFor.includes(view.you) ?? false;
+    const wasActing = before?.table?.waitingFor.includes(view.you) ?? false;
+    const newTrick = (before?.table?.trick.length ?? 0) > 0 && !view.table?.trick.length;
+    if (mustAct && (!wasActing || newTrick)) {
+      const audio = getAudio();
+      if (audio) playMyTurn(audio);
+      navigator.vibrate?.(35);
+    }
+    if (view.phase === "result" && before && before.phase !== "result") celebrate();
+  }
+}
+
+const pileOf = (view: RoomView): PilePlay[] =>
+  view.table?.trick.map(({ by, cards, kind }) => ({ key: nextKey++, by, cards, kind })) ?? [];
+
+/** The old view with a play already taken out of the player's hand. */
+function withoutCards(view: RoomView, by: string, cards: readonly Card[]): RoomView {
+  return {
+    ...view,
+    players: view.players.map((p) => (p.id === by ? { ...p, cards: p.cards - cards.length } : p)),
+    table:
+      view.table && by === view.you
+        ? { ...view.table, hand: view.table.hand.filter((c) => !cards.includes(c)) }
+        : view.table,
+  };
+}
