@@ -7,8 +7,8 @@ import { type Part, type Song, SONGS, type Voice } from "./songs.ts";
 import { hiss, midiToHz, tone } from "./synth.ts";
 
 const TICK_MS = 120;
-/** How early a finished song is handed its fade; its last notes are placed by then. */
-const HANDOVER_MS = 300;
+/** How far the new song's start may wobble before the old one's fade is moved. */
+const END_SLOP_S = 0.02;
 
 /** One song on its way out of the speaker. */
 interface Deck {
@@ -16,6 +16,8 @@ interface Deck {
   bus: GainNode | null;
   /** The first step not yet placed, or null when joining in. */
   next: number | null;
+  /** The context time its bus is set to fade out at, if any. */
+  endsAt: number | null;
 }
 
 /**
@@ -46,7 +48,7 @@ export class Bgm {
         fade(this.outgoing);
         this.outgoing = deck;
       } else fade(deck);
-      this.deck = { cue: view.bgm, bus: null, next: null };
+      this.deck = { cue: view.bgm, bus: null, next: null, endsAt: null };
     }
     if (!this.timer) this.timer = window.setInterval(() => this.tick(), TICK_MS);
   }
@@ -83,12 +85,15 @@ export class Bgm {
       return;
     }
     if (outgoing) {
-      const { startAt } = deck.cue;
-      const end = contextTimeAt(audio, this.clock.toLocal(startAt));
-      this.play(audio, outgoing, end);
-      if (now >= startAt - HANDOVER_MS) {
-        fade(outgoing, end);
+      // Held until the new song is actually sounding, so a clock corrected
+      // backwards moves the handover instead of leaving a gap.
+      const end = contextTimeAt(audio, this.clock.toLocal(deck.cue.startAt));
+      if (audio.ctx.currentTime >= end) {
+        fade(outgoing);
         this.outgoing = null;
+      } else {
+        this.play(audio, outgoing, end);
+        endAt(outgoing, end);
       }
     }
     this.play(audio, deck);
@@ -107,14 +112,16 @@ export class Bgm {
       deck.bus.connect(audio.bgm);
     }
     const boost = boostFor(this.parts);
-    for (let step = first; step <= last; step++) {
+    let step = first;
+    for (; step <= last; step++) {
       const at = start + step * stepSeconds;
       if (at >= end) break;
       for (const part of this.parts)
         for (const voice of song.parts[part][step % song.steps])
           perform(audio, deck.bus, song, part, voice, at, boost);
     }
-    deck.next = Math.max(first, last + 1);
+    // Short of `last` when the song is ending, should its end be put off.
+    deck.next = step;
   }
 }
 
@@ -122,18 +129,28 @@ export class Bgm {
 function silence(deck: Deck | null) {
   if (!deck) return;
   deck.bus?.disconnect();
-  deck.bus = deck.next = null;
+  deck.bus = deck.next = deck.endsAt = null;
 }
 
-/** Lets a deck ring until `at` (now, if that has passed), then drops it. */
-function fade(deck: Deck | null, at = 0) {
+/** Sets a playing deck to fade out at `at`, moving a fade set for another time. */
+function endAt(deck: Deck, at: number) {
+  const { bus, endsAt } = deck;
+  if (!bus || (endsAt !== null && Math.abs(endsAt - at) < END_SLOP_S)) return;
+  // Dropping a fade already under way brings the song back up.
+  if (endsAt !== null) bus.gain.cancelScheduledValues(Math.min(endsAt, at));
+  bus.gain.setTargetAtTime(0, at, 0.04);
+  deck.endsAt = at;
+}
+
+/** Fades a deck out now and drops it. */
+function fade(deck: Deck | null) {
   const bus = deck?.bus;
   if (!deck || !bus) return;
-  deck.bus = deck.next = null;
-  const from = Math.max(at, bus.context.currentTime);
+  deck.bus = deck.next = deck.endsAt = null;
+  const from = bus.context.currentTime;
   bus.gain.cancelScheduledValues(from);
   bus.gain.setTargetAtTime(0, from, 0.04);
-  setTimeout(() => bus.disconnect(), (from - bus.context.currentTime + 0.5) * 1000);
+  setTimeout(() => bus.disconnect(), 500);
 }
 
 function perform(

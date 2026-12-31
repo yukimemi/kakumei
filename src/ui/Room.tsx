@@ -32,7 +32,7 @@ export function Room({ client }: { client: RoomClient }) {
   // A muted or sleeping phone hands its instrument to somebody else.
   const performing = useSyncExternalStore(onAudioState, canSound) && audible;
   useEffect(() => {
-    if (online) client.send({ t: "sound", on: performing });
+    if (online) client.setSound(performing);
   }, [client, online, performing]);
 
   useWakeLock();
