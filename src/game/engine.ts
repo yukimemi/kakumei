@@ -67,6 +67,8 @@ export interface Game {
   fallen: number[];
   /** Last round's winner, who falls on losing first place. */
   champion: number | null;
+  /** Last round's order upside down: the standings if its loser, listed first, wins. */
+  uprising: number[] | null;
 }
 
 export type GameEvent =
@@ -89,6 +91,7 @@ export type GameEvent =
   | { type: "finish"; by: string; place: number }
   | { type: "foul"; by: string }
   | { type: "fallen"; by: string }
+  | { type: "gekokujo"; by: string }
   | { type: "clear"; leader: string }
   | { type: "over" };
 
@@ -164,6 +167,7 @@ export function startRound(
     finished: [],
     fallen: [],
     champion: order ? order[0] : null,
+    uprising: order?.toReversed() ?? null,
   };
   const events: GameEvent[] = [{ type: "deal" }];
 
@@ -345,7 +349,19 @@ function settle(game: Game, seat: number, foul: boolean, events: GameEvent[]) {
   } else {
     game.finished.push(seat);
     events.push({ type: "finish", by, place: game.finished.length });
-    const { champion } = game;
+    const { champion, uprising } = game;
+    if (
+      game.rules.gekokujo &&
+      game.seats.length >= 3 &&
+      game.finished.length === 1 &&
+      uprising?.[0] === seat
+    ) {
+      game.finished = [...uprising];
+      game.fallen = [];
+      game.phase = "over";
+      events.push({ type: "gekokujo", by }, { type: "over" });
+      return;
+    }
     if (
       game.rules.miyakoOchi &&
       game.seats.length >= 3 &&

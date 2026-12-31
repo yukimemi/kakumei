@@ -152,6 +152,7 @@ export const EVENT_MS: Record<GameEvent["type"], number> = {
   finish: 1700,
   foul: 1700,
   fallen: 2200,
+  gekokujo: 2700,
   clear: 420,
   over: 900,
 };

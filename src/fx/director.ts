@@ -214,6 +214,24 @@ export function stageEvent(event: GameEvent, view: RoomView): Banner | null {
       if (mine) buzz([300]);
       return banner("slam", "crimson", "都落ち", `大富豪 ${who(event.by)}、大貧民へ転落!`, 2100);
 
+    case "gekokujo": {
+      const at = seatCenter(event.by);
+      particles.burst({ x: center.x, y: innerHeight, count: 90, colors: CRIMSON, speed: 1200, gravity: -140, life: 1.8, size: 5, shape: "ember", spread: 0.9 });
+      setTimeout(() => {
+        flash("#ff1744", 0.8, 600);
+        shake(24, 600);
+        buzz(mine ? [60, 40, 60, 40, 300] : [80, 40, 160]);
+        for (let i = 0; i < 3; i++)
+          particles.ring(at.x, at.y, innerHeight * (0.4 + i * 0.25), CRIMSON[i], 24, 0.8 + i * 0.2);
+      }, 620);
+      setTimeout(() => {
+        flash("#ffd75e", 0.7, 700);
+        shake(16, 500);
+        particles.burst({ ...at, count: 200, colors: GOLD, speed: 1300, gravity: 260, life: 1.8, size: 4 });
+      }, 1100);
+      return banner("slam", "gold", "下剋上", `${who(event.by)} が天下を取った! 全員の順位が逆転`, 2600);
+    }
+
     case "over":
       return banner("slam", "gold", "決着", undefined, 900);
 

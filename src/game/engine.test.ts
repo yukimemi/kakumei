@@ -258,6 +258,45 @@ describe("going out", () => {
     expect(finalOrder(g)).toEqual(["p0", "p1", "p3", "p2"]);
   });
 
+  /** Last round ended p2, p0, p3, p1; `winner` is about to go out first. */
+  function rematch(winner: number, rules: Partial<Rules> = {}) {
+    const ids = ["p0", "p1", "p2", "p3"];
+    const { game } = startRound(
+      ids,
+      { ...DEFAULT_RULES, exchange: false, ...rules },
+      ["p2", "p0", "p3", "p1"],
+      () => 0.5,
+    );
+    game.seats.forEach((s, i) => (s.hand = cards(i === winner ? "SK" : FILL)));
+    game.turn = winner;
+    return game;
+  }
+
+  it("turns last round's order upside down when its loser wins", () => {
+    const g = rematch(1);
+    expect(types(play(g, 1, "SK"))).toEqual(["play", "finish", "gekokujo", "over"]);
+    expect(finalOrder(g)).toEqual(["p1", "p3", "p0", "p2"]);
+    expect(waitingSeats(g)).toEqual([]);
+  });
+
+  it("overrides an earlier foul when the loser wins", () => {
+    const g = rematch(1);
+    g.fallen.push(3);
+    ok(play(g, 1, "SK"));
+    expect(finalOrder(g)).toEqual(["p1", "p3", "p0", "p2"]);
+  });
+
+  it("leaves the round alone for anyone else, a later finish, a foul, or the rule off", () => {
+    expect(types(play(rematch(3), 3, "SK"))).toEqual(["play", "finish", "fallen"]);
+    expect(types(play(rematch(1, { gekokujo: false }), 1, "SK"))).toEqual(["play", "finish", "fallen"]);
+    const late = rematch(1);
+    late.finished.push(2);
+    expect(types(play(late, 1, "SK"))).not.toContain("gekokujo");
+    const foul = rematch(1, { forbiddenFinish: true });
+    foul.seats[1].hand = cards("S2");
+    expect(types(play(foul, 1, "S2"))).toEqual(["play", "foul"]);
+  });
+
   it("puts a foul finish at the bottom", () => {
     const g = table(["S2", FILL, FILL], { forbiddenFinish: true });
     expect(types(play(g, 0, "S2"))).toContain("foul");

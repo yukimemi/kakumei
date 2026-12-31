@@ -147,6 +147,17 @@ export function playEffect(audio: Audio, event: GameEvent, at: number, position:
       boom(audio, at + 0.8, 1);
       stab(audio, [41, 47, 53, 56], at + 0.8, 1.3, 1.1);
       break;
+    case "gekokujo":
+      // Drums gather, then the world turns over: a dark chord lifts into a bright one.
+      for (let i = 0; i < 8; i++)
+        tone(audio, se, { from: 130 + i * 12, to: 55, at: at + 0.6 * (1 - (1 - i / 8) ** 1.6), length: 0.16, gain: 0.35 + i * 0.06 });
+      hiss(audio, se, { at, length: 0.62, gain: 0.5, filter: "bandpass", from: 250, to: 7000, attack: 0.55 });
+      boom(audio, at + 0.62, 1);
+      stab(audio, [45, 57, 60, 64, 69], at + 0.62, 0.6, 1.2);
+      boom(audio, at + 1.1, 0.9);
+      stab(audio, [48, 60, 64, 67, 72, 76], at + 1.1, 1.6, 1.3);
+      travel(audio, [72, 76, 79, 84, 88, 91, 96], at + 1.1, 0.07, position);
+      break;
     case "clear":
       hiss(audio, se, { at, length: 0.3, gain: 0.22, filter: "bandpass", from: 3200, to: 500, attack: 0.08 });
       break;
