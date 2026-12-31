@@ -1,4 +1,5 @@
 import type { GameEvent } from "../game/engine.ts";
+import { chirp } from "./chirp.ts";
 import type { Audio } from "./engine.ts";
 import { hiss, midiToHz, tone } from "./synth.ts";
 
@@ -166,6 +167,16 @@ export function playMyTurn(audio: Audio) {
 
 export function playTap(audio: Audio) {
   tone(audio, audio.se, { type: "triangle", from: 900, to: 1500, at: audio.ctx.currentTime, length: 0.045, gain: 0.16 });
+}
+
+/** Skips the volume setting: a muted phone still has to be heard once. */
+export function playChirp({ ctx }: Audio, at: number) {
+  const wave = chirp(ctx.sampleRate);
+  const buffer = ctx.createBuffer(1, wave.length, ctx.sampleRate);
+  buffer.copyToChannel(wave, 0);
+  const source = new AudioBufferSourceNode(ctx, { buffer });
+  source.connect(new GainNode(ctx, { gain: 0.8 })).connect(ctx.destination);
+  source.start(at);
 }
 
 /** Four clicks everyone should hear as one. */

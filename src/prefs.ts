@@ -10,7 +10,11 @@ export interface Prefs {
   seVolume: number;
   /** Manual nudge for speakers the browser cannot measure, in ms. */
   audioOffset: number;
+  /** The room to offer on the home screen, or null after leaving it. */
+  lastRoom: string | null;
 }
+
+export const AUDIO_OFFSET_LIMIT = 300;
 
 const KEY = "kakumei:prefs";
 
@@ -23,6 +27,7 @@ function load(): Prefs {
     bgmVolume: 0.6,
     seVolume: 0.9,
     audioOffset: 0,
+    lastRoom: null,
   };
   try {
     return { ...defaults, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Prefs>) };

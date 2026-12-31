@@ -12,6 +12,8 @@ export interface Audio {
 let audio: Audio | null = null;
 /** Smoothed `contextTime - performance.now() / 1000` at the speaker. */
 let skew: number | null = null;
+/** The microphone is open, which needs a different iOS audio session. */
+let capturing = false;
 
 function build(): Audio {
   const ctx = new AudioContext({ latencyHint: "interactive" });
@@ -56,7 +58,8 @@ onPrefs(applyVolumes);
 /** Must run inside a tap at least once; browsers keep audio locked until then. */
 export function unlockAudio() {
   // iOS otherwise treats Web Audio as a ringtone and the mute switch kills it.
-  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  if (navigator.audioSession)
+    navigator.audioSession.type = capturing ? "play-and-record" : "playback";
   if (!audio) {
     audio = build();
     applyVolumes();
@@ -65,6 +68,13 @@ export function unlockAudio() {
     skew = null;
     void audio.ctx.resume();
   }
+}
+
+export function setCapturing(on: boolean) {
+  capturing = on;
+  // Opening the microphone can reroute the speaker, and its latency with it.
+  skew = null;
+  unlockAudio();
 }
 
 /** Null until the device can actually make a sound. */

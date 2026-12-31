@@ -14,12 +14,12 @@ export function Home({
   reason,
   onEnter,
 }: {
-  /** Room code from the link that opened the app. */
+  /** Room code from the link that opened the app, or the room last played in. */
   invited: string | null;
   reason: Denial | null;
   onEnter: (code: string) => void;
 }) {
-  const { name, avatar } = usePrefs();
+  const { name, avatar, lastRoom } = usePrefs();
   const [code, setCode] = useState(invited ?? "");
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -95,7 +95,7 @@ export function Home({
           onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
         />
         <button type="submit" className={invited ? "btn btn-go" : "btn"} disabled={!named || code.length !== 4}>
-          部屋に入る
+          {code !== "" && code === lastRoom ? "この部屋に戻る" : "部屋に入る"}
         </button>
       </form>
       <button

@@ -3,6 +3,7 @@ import { renderSVG } from "uqr";
 import { type BgmMode, MAX_PLAYERS, type RoomView, TURN_LIMITS } from "../game/protocol.ts";
 import { RULE_GROUPS } from "../game/rules.ts";
 import type { RoomClient } from "../net/roomClient.ts";
+import { SyncTools } from "./SyncTools.tsx";
 
 const BGM_LABELS: Record<BgmMode, [string, string]> = {
   ensemble: ["合奏", "1台ずつ違う楽器を担当。集まると1曲になる"],
@@ -10,7 +11,15 @@ const BGM_LABELS: Record<BgmMode, [string, string]> = {
   host: ["親だけ", "ホストのスマホだけでBGMを流す"],
 };
 
-export function Lobby({ client, view }: { client: RoomClient; view: RoomView }) {
+export function Lobby({
+  client,
+  view,
+  tuning,
+}: {
+  client: RoomClient;
+  view: RoomView;
+  tuning: boolean;
+}) {
   const url = `${location.origin}/r/${view.code}`;
   const qr = useMemo(() => renderSVG(url, { border: 1 }), [url]);
   const isHost = view.host === view.you;
@@ -90,10 +99,7 @@ export function Lobby({ client, view }: { client: RoomClient; view: RoomView }) 
           ))}
         </div>
         <p className="hint">{BGM_LABELS[view.bgmMode][1]}</p>
-        <button type="button" className="btn btn-small" onClick={() => client.send({ t: "soundcheck" })}>
-          🔔 みんなで音合わせ
-        </button>
-        <p className="hint">「ピッ」がそろって聞こえないスマホは、右上の音量設定で調整</p>
+        <SyncTools client={client} busy={tuning} />
       </section>
 
       <div className="dock">

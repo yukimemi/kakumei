@@ -4,7 +4,9 @@
 
 - 2〜8人。足りない席は CPU が座る
 - 効果音も BGM も、全員の端末で同じ瞬間に鳴る。「合奏」にすると1台ずつ違う楽器を担当する
+- 音がずれて聞こえるときは「自動で合わせる」。1台のマイクで全員の音を聞き比べて直す
 - 途中で切れても同じ席に戻れる。戻らないときは CPU が代わりに打つ
+- 勝負は中断できる。アプリを閉じても、3日以内なら続きから遊べる
 
 ## ルール
 
@@ -28,7 +30,9 @@ pnpm play      # ビルドして http://<PCのIP>:8787 で公開
 
 ## 公開する
 
-Cloudflare Workers と Durable Objects で動く。無料プランでよい。
+`main` に入ると GitHub Actions が https://kakumei.oshilink.workers.dev に公開する。リポジトリのシークレット `CLOUDFLARE_API_TOKEN` が必要。
+
+Cloudflare Workers と Durable Objects で動く。手元から公開するなら:
 
 ```sh
 pnpm exec wrangler login   # 初回だけ

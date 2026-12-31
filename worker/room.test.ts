@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { ClientMessage } from "../src/game/protocol.ts";
-import { createRoom, drop, handle, join, nextAction, type RoomState, tick, viewFor } from "./room.ts";
+import {
+  createRoom,
+  drop,
+  handle,
+  join,
+  nextAction,
+  planTuning,
+  type RoomState,
+  tick,
+  viewFor,
+} from "./room.ts";
 
 const rng = Math.random;
 
@@ -123,6 +133,56 @@ describe("room", () => {
     expect(viewFor(room, a).phase).toBe("play");
   });
 
+  it("holds the clock while paused and picks up where it stopped", () => {
+    const room = createRoom("1234", 0);
+    const a = seat(room, "a");
+    const b = seat(room, "b");
+    must(room, a, { t: "settings", turnLimit: 20 });
+    must(room, a, { t: "start" });
+    const due = nextAction(room)!.at;
+    must(room, b, { t: "pause" }, 5000);
+    expect(nextAction(room)).toBeNull();
+    expect(viewFor(room, a).paused).toEqual({ by: b });
+    expect(viewFor(room, a).table?.deadline).toBeNull();
+    expect(handle(room, a, { t: "pass" }, 6000, rng)).toBe("paused");
+    // Everybody closes the app overnight and comes back.
+    drop(room, a, 7000);
+    drop(room, b, 7000);
+    seat(room, "a");
+    must(room, a, { t: "resume" }, 90_005_000);
+    expect(viewFor(room, a).paused).toBeNull();
+    expect(nextAction(room)!.at).toBeGreaterThanOrEqual(90_005_000 + 15_000);
+    expect(nextAction(room)!.at).toBeLessThanOrEqual(due + 90_000_000);
+  });
+
+  it("lets only the host abandon a round, which then never counted", () => {
+    const room = createRoom("1234", 0);
+    const a = seat(room, "a");
+    const b = seat(room, "b");
+    must(room, a, { t: "start" });
+    must(room, b, { t: "pause" });
+    expect(handle(room, b, { t: "lobby" }, 0, rng)).toBe("notHost");
+    must(room, a, { t: "lobby" });
+    expect(viewFor(room, a)).toMatchObject({ phase: "lobby", paused: null, round: 0 });
+    expect(room.players.map((p) => p.points)).toEqual([0, 0]);
+    must(room, a, { t: "start" });
+    expect(viewFor(room, a)).toMatchObject({ phase: "play", round: 1 });
+  });
+
+  it("tunes phones one at a time, and never over a live round", () => {
+    const room = createRoom("1234", 0);
+    const a = seat(room, "a");
+    expect(planTuning(room, 0)).toBe("tooFew");
+    const b = seat(room, "b");
+    must(room, a, { t: "addBot" });
+    const plan = planTuning(room, 0);
+    if (typeof plan === "string") throw new Error(plan);
+    expect(plan.slots.map((s) => s.id)).toEqual([a, b, a, b]);
+    must(room, a, { t: "start" });
+    expect(planTuning(room, 0)).toBe("playing");
+    must(room, a, { t: "pause" });
+    expect(planTuning(room, 0)).not.toBe("playing");
+  });
   it("gives out points and starts the next round with an exchange", () => {
     const room = createRoom("1234", 0);
     const a = seat(room, "a");

@@ -1,11 +1,12 @@
 import { Bgm } from "../audio/bgm.ts";
-import { playEffect, playMyTurn, playSoundcheck } from "../audio/effects.ts";
+import { playChirp, playEffect, playMyTurn, playSoundcheck } from "../audio/effects.ts";
 import { contextTimeAt, getAudio } from "../audio/engine.ts";
+import { Mic } from "../audio/mic.ts";
 import { type Banner, celebrate, stageEvent } from "../fx/director.ts";
 import type { Card } from "../game/cards.ts";
 import type { GameEvent, TrickPlay } from "../game/engine.ts";
 import type { ClientMessage, Denial, RoomView, ServerMessage, TimedEvent } from "../game/protocol.ts";
-import { getPrefs } from "../prefs.ts";
+import { AUDIO_OFFSET_LIMIT, getPrefs, setPrefs } from "../prefs.ts";
 import { ServerClock } from "./clock.ts";
 
 export interface PilePlay extends Pick<TrickPlay, "by" | "cards" | "kind"> {
@@ -26,6 +27,8 @@ export interface Snapshot {
   notice: { key: number; reason: Denial } | null;
   /** Cards somebody just handed you. */
   gifts: readonly Card[];
+  /** Progress of matching the phones by ear; `live` while still listening. */
+  tuning: { key: number; text: string; live: boolean } | null;
 }
 
 interface Cue {
@@ -56,6 +59,8 @@ export class RoomClient {
   private cues: Cue[] = [];
   private cueTimer = 0;
   private bannerTimer = 0;
+  private tuningTimer = 0;
+  private mic: Mic | null = null;
   private snapshot: Snapshot = {
     status: "connecting",
     reason: null,
@@ -66,6 +71,7 @@ export class RoomClient {
     banner: null,
     notice: null,
     gifts: [],
+    tuning: null,
   };
 
   constructor(code: string) {
@@ -95,6 +101,72 @@ export class RoomClient {
 
   send(message: ClientMessage) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
+  }
+
+  /** Opens this phone's microphone, then has everyone chirp in turn. */
+  async tune() {
+    const audio = getAudio();
+    if (!audio || this.mic || this.snapshot.tuning?.live) return;
+    this.announce("マイクの使用を許可してください", 60_000);
+    try {
+      this.mic = await Mic.open(audio);
+    } catch {
+      return this.announce("マイクを使えませんでした");
+    }
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      this.closeMic();
+      return this.announce("通信が切れています。もう一度試してください");
+    }
+    this.announce("準備中…", 6000);
+    this.send({ t: "tune" });
+  }
+
+  /** With `liveMs`, stays up until replaced, or gives up after that long. */
+  private announce(text: string, liveMs?: number) {
+    clearTimeout(this.tuningTimer);
+    this.set({ tuning: { key: nextKey++, text, live: liveMs !== undefined } });
+    if (liveMs !== undefined)
+      this.tuningTimer = window.setTimeout(() => {
+        this.closeMic();
+        this.set({ tuning: null });
+      }, liveMs);
+  }
+
+  private closeMic() {
+    this.mic?.close();
+    this.mic = null;
+  }
+
+  private startTuning({ listener, slots, endsAt }: Extract<ServerMessage, { t: "tune" }>) {
+    const you = this.snapshot.view?.you;
+    const left = endsAt - this.clock.now();
+    this.bgm.hushUntil(endsAt);
+    this.announce("🎤 音を合わせています。静かに…", left + 6000);
+    const audio = getAudio();
+    if (audio)
+      for (const { id, at } of slots)
+        if (id === you) playChirp(audio, contextTimeAt(audio, this.clock.toLocal(at)));
+    const { mic } = this;
+    if (listener !== you || !mic) return;
+    setTimeout(async () => {
+      const shifts = await mic.measure(slots, (at) => this.clock.toLocal(at));
+      if (this.mic === mic) this.closeMic();
+      this.send({ t: "tuned", shifts });
+    }, left);
+  }
+
+  private finishTuning({ shift, missed }: Extract<ServerMessage, { t: "tuned" }>) {
+    if (shift === null) return this.announce("このスマホの音を聞き取れませんでした。音量を上げて近づけてください");
+    const wanted = getPrefs().audioOffset + Math.round(shift);
+    const audioOffset = Math.max(-AUDIO_OFFSET_LIMIT, Math.min(AUDIO_OFFSET_LIMIT, wanted));
+    setPrefs({ audioOffset });
+    this.announce(
+      wanted !== audioOffset
+        ? "遅れが大きすぎて合わせきれません。Bluetooth を切ってみてください"
+        : missed.length
+          ? `合わせました(聞こえなかった: ${missed.join("・")})`
+          : "みんなの音を合わせました!",
+    );
   }
 
   private set(patch: Partial<Snapshot>) {
@@ -160,6 +232,8 @@ export class RoomClient {
     this.cues = [];
     clearTimeout(this.cueTimer);
     clearTimeout(this.bannerTimer);
+    clearTimeout(this.tuningTimer);
+    this.closeMic();
     clearTimeout(this.retryTimer);
     clearInterval(this.pingTimer);
     clearTimeout(this.pongTimer);
@@ -179,7 +253,18 @@ export class RoomClient {
         if (audio) playSoundcheck(audio, contextTimeAt(audio, this.clock.toLocal(message.at)));
         break;
       }
+      case "tune":
+        this.startTuning(message);
+        break;
+      case "tuned":
+        this.finishTuning(message);
+        break;
       case "denied":
+        if (this.mic) {
+          this.closeMic();
+          clearTimeout(this.tuningTimer);
+          this.set({ tuning: null });
+        }
         if (FATAL.includes(message.reason)) {
           this.hangUp();
           this.set({ status: "closed", reason: message.reason });

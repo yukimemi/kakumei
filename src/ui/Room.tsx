@@ -3,9 +3,11 @@ import type { Banner } from "../fx/director.ts";
 import { particles } from "../fx/particles.ts";
 import type { Denial } from "../game/protocol.ts";
 import type { RoomClient } from "../net/roomClient.ts";
-import { setPrefs, usePrefs } from "../prefs.ts";
+import { AUDIO_OFFSET_LIMIT, setPrefs, usePrefs } from "../prefs.ts";
 import { Lobby } from "./Lobby.tsx";
+import { Paused } from "./Paused.tsx";
 import { Result } from "./Result.tsx";
+import { SyncTools } from "./SyncTools.tsx";
 import { Table } from "./Table.tsx";
 
 const NOTICES: Partial<Record<Denial, string>> = {
@@ -13,13 +15,15 @@ const NOTICES: Partial<Record<Denial, string>> = {
   roomFull: "この部屋は満員です",
   tooFew: "2人以上で始められます",
   notHost: "親だけが操作できます",
+  paused: "中断中です",
+  playing: "勝負を中断してから試してください",
 };
 
 export function Room({ client }: { client: RoomClient }) {
   const snapshot = useSyncExternalStore(client.subscribe, client.getSnapshot);
   const { bgmVolume } = usePrefs();
   const [panel, setPanel] = useState(false);
-  const { view, banner, notice, status } = snapshot;
+  const { view, banner, notice, status, tuning } = snapshot;
   const online = status === "online";
   const audible = bgmVolume > 0;
 
@@ -38,6 +42,12 @@ export function Room({ client }: { client: RoomClient }) {
         <header className="bar">
           <span className="bar-code">#{client.code}</span>
           {!online && <span className="bar-status">再接続中…</span>}
+          <span className="bar-gap" />
+          {playing && !view.paused && (
+            <button type="button" className="icon" aria-label="中断" onClick={() => client.send({ t: "pause" })}>
+              ⏸
+            </button>
+          )}
           <button type="button" className="icon" aria-label="設定" onClick={() => setPanel(true)}>
             {audible ? "🔊" : "🔇"}
           </button>
@@ -46,7 +56,7 @@ export function Room({ client }: { client: RoomClient }) {
           {!view ? (
             <p className="prompt">部屋に入っています…</p>
           ) : view.phase === "lobby" ? (
-            <Lobby client={client} view={view} />
+            <Lobby client={client} view={view} tuning={tuning?.live ?? false} />
           ) : view.phase === "result" ? (
             <Result client={client} view={view} />
           ) : (
@@ -62,7 +72,15 @@ export function Room({ client }: { client: RoomClient }) {
           {NOTICES[notice.reason]}
         </p>
       )}
-      {panel && <Settings client={client} onClose={() => setPanel(false)} />}
+      {view?.paused && <Paused client={client} view={view} by={view.paused.by} />}
+      {panel && (
+        <Settings client={client} tuning={tuning?.live ?? false} onClose={() => setPanel(false)} />
+      )}
+      {tuning && (
+        <p key={tuning.key} className="toast toast-wide" data-live={tuning.live} role="status">
+          {tuning.text}
+        </p>
+      )}
     </div>
   );
 }
@@ -88,7 +106,15 @@ function ParticleCanvas() {
   return <canvas className="particles" ref={(canvas) => (canvas ? particles.attach(canvas) : undefined)} />;
 }
 
-function Settings({ client, onClose }: { client: RoomClient; onClose: () => void }) {
+function Settings({
+  client,
+  tuning,
+  onClose,
+}: {
+  client: RoomClient;
+  tuning: boolean;
+  onClose: () => void;
+}) {
   const { bgmVolume, seVolume, audioOffset } = usePrefs();
   return (
     <dialog
@@ -104,16 +130,14 @@ function Settings({ client, onClose }: { client: RoomClient; onClose: () => void
         <Slider
           label="タイミング"
           value={audioOffset}
-          min={-300}
-          max={300}
-          step={5}
+          min={-AUDIO_OFFSET_LIMIT}
+          max={AUDIO_OFFSET_LIMIT}
+          step={1}
           show={audioOffset === 0 ? "自動" : `${Math.abs(audioOffset)}ms ${audioOffset > 0 ? "早く" : "遅く"}`}
           onChange={(v) => setPrefs({ audioOffset: v })}
         />
         <p className="hint">ほかのスマホより遅れて聞こえたら右へ、先に鳴ったら左へ。</p>
-        <button type="button" className="btn btn-small" onClick={() => client.send({ t: "soundcheck" })}>
-          🔔 音合わせ
-        </button>
+        <SyncTools client={client} busy={tuning} />
         <form method="dialog" className="buttons">
           <button
             type="button"

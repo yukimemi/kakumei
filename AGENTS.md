@@ -423,5 +423,10 @@ when starting a new repo.
   keep a play position; a phone that joins late has to land on the same beat.
 - `RoomState` is stored as-is. Changing its shape strands rooms that are open
   during a deploy.
+- **Merging to `main` deploys to production** (`.github/workflows/deploy.yml`),
+  and a deploy briefly drops every open socket. Clients rejoin by themselves.
+- **Phone tuning is relative.** One microphone hears every phone, so its own
+  input lag cancels (`shiftsFrom` in `src/audio/chirp.ts`). Never measure a
+  phone with its own microphone: that adds an input lag nobody can tell apart.
 - `tsconfig.worker.json` is not in the root references, because kata owns
   `tsconfig.json`. `pnpm build` runs it explicitly.
