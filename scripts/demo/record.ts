@@ -304,7 +304,13 @@ async function main() {
         await phones[phone].turn(hand);
         await act(phones[phone], message, hand);
       }
-      while (events.at(-1)?.type !== "over") await wait(50);
+      // A dead browser hears nothing more, so the wait needs a way out.
+      const deadline = Date.now() + 60_000;
+      while (events.at(-1)?.type !== "over") {
+        if (page.isClosed()) throw new Error("the browser closed before the round was over");
+        if (Date.now() > deadline) throw new Error("the round never reached its end");
+        await wait(50);
+      }
       const parts = scenes(events);
       await wait(Math.max(0, parts.at(-1)![1] - Date.now()) + 200);
       const frames = await wrap();
