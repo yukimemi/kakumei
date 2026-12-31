@@ -229,7 +229,7 @@ export function stageEvent(event: GameEvent, view: RoomView): Banner | null {
         shake(16, 500);
         particles.burst({ ...at, count: 200, colors: GOLD, speed: 1300, gravity: 260, life: 1.8, size: 4 });
       }, 1100);
-      return banner("slam", "gold", "下剋上", `${who(event.by)} が天下を取った! 全員の順位が逆転`, 2600);
+      return banner("slam", "gold", "下剋上", `${who(event.by)} が全順位を逆転!`, 2600);
     }
 
     case "over":

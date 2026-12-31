@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { ClientMessage, ServerMessage } from "../src/game/protocol.ts";
+import { DEFAULT_RULES } from "../src/game/rules.ts";
 import {
   createRoom,
   drop,
@@ -64,6 +65,8 @@ export class Room extends DurableObject<Env> {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get<RoomState>("room")) ?? null;
+      // A room saved before a rule existed takes that rule's default.
+      if (this.room) this.room.rules = { ...DEFAULT_RULES, ...this.room.rules };
     });
   }
 
