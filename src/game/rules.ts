@@ -13,6 +13,7 @@ export interface Rules {
   nineReverse: boolean;
   tenDiscard: boolean;
   miyakoOchi: boolean;
+  gekokujo: boolean;
   exchange: boolean;
   forbiddenFinish: boolean;
   passLock: boolean;
@@ -35,6 +36,7 @@ export const DEFAULT_RULES: Rules = {
   nineReverse: false,
   tenDiscard: false,
   miyakoOchi: true,
+  gekokujo: true,
   exchange: true,
   forbiddenFinish: false,
   passLock: true,
@@ -88,6 +90,11 @@ export const RULE_GROUPS: { title: string; rules: RuleInfo[] }[] = [
         key: "miyakoOchi",
         name: "都落ち",
         description: "大富豪が1位を逃すと、その場で大貧民(3人以上)",
+      },
+      {
+        key: "gekokujo",
+        name: "下剋上",
+        description: "大貧民が1位になると即決着。前回の順位が全員ひっくり返る(3人以上)",
       },
       { key: "exchange", name: "カード交換", description: "2戦目から、貧民は強いカードを富豪に渡す" },
       {

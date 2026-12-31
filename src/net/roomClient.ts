@@ -330,6 +330,7 @@ export class RoomClient {
         playEffect(audio, event, Math.max(at, audio.ctx.currentTime), { index, size });
         if (event.type === "revolution") this.bgm.duck(at, 1.8);
         if (event.type === "fallen") this.bgm.duck(at + 0.7, 1.2);
+        if (event.type === "gekokujo") this.bgm.duck(at, 2);
       }
     }
     // A quiet update must not overtake events that are still playing out.
