@@ -23,6 +23,8 @@ let rebuildPause = 15_000;
 let rebuildAfter = 0;
 /** Sounds already queued on the context that a rebuild would throw away. */
 let heldUntil = 0;
+/** A replacement that has not started yet; the slow context plays on meanwhile. */
+let spare: Audio | null = null;
 
 const announceState = () => {
   for (const listener of stateListeners) listener();
@@ -31,6 +33,7 @@ const announceState = () => {
 function build(latencyHint: AudioContextLatencyCategory): Audio {
   const ctx = new AudioContext({ latencyHint });
   ctx.onstatechange = () => {
+    if (spare?.ctx === ctx) return promote();
     pace.reset();
     announceState();
   };
@@ -78,19 +81,38 @@ function rebuildWhenOff() {
   // The recording is timed against the context it was opened on.
   if (!running || capturing) return pace.reset();
   const now = performance.now();
-  if (!pace.isOff(running.ctx.currentTime, now / 1000) || now < rebuildAfter || now < heldUntil) return;
+  if (spare || !pace.isOff(running.ctx.currentTime, now / 1000)) return;
+  if (now < rebuildAfter || now < heldUntil) return;
   rebuildAfter = now + rebuildPause;
   rebuildPause *= 2;
   pace.reset();
   // Larger buffers, in case the phone was merely too busy for small ones.
-  // Built before the old one closes: a phone out of contexts keeps playing slow.
-  const next = build("balanced");
-  running.ctx.onstatechange = null;
-  void running.ctx.close();
+  // The slow context keeps playing until this one runs: a phone out of
+  // contexts, or one that wants a tap first, would otherwise fall silent.
+  spare = build("balanced");
+  void spare.ctx.resume();
+  promote();
+}
+
+/** Swaps in the replacement once it can actually make a sound. */
+function promote() {
+  const next = spare;
+  if (!next || next.ctx.state !== "running") return;
+  spare = null;
+  // Sounds and a recording on the old context would be lost; a later check retries.
+  if (capturing || performance.now() < heldUntil) {
+    next.ctx.onstatechange = null;
+    void next.ctx.close();
+    return;
+  }
+  if (audio) {
+    audio.ctx.onstatechange = null;
+    void audio.ctx.close();
+  }
   audio = next;
+  skew = null;
+  pace.reset();
   applyVolumes();
-  // Without a tap iOS may refuse; the next one unlocks it.
-  unlockAudio();
   announceState();
 }
 
@@ -108,6 +130,8 @@ export function unlockAudio() {
     skew = null;
     void audio.ctx.resume();
   }
+  // Without a tap iOS may refuse to start the replacement.
+  if (spare && !capturing) void spare.ctx.resume();
 }
 
 /** Keeps the current context until `localTime` (`performance.now()` ms), for sounds already scheduled on it. */
@@ -157,6 +181,8 @@ export function contextTimeAt({ ctx }: Audio, localTime: number): number {
 document.addEventListener("pointerdown", () => audio && unlockAudio(), { passive: true });
 document.addEventListener("visibilitychange", () => {
   if (!audio) return;
-  if (document.hidden) void audio.ctx.suspend();
-  else unlockAudio();
+  if (document.hidden) {
+    void audio.ctx.suspend();
+    void spare?.ctx.suspend();
+  } else unlockAudio();
 });
