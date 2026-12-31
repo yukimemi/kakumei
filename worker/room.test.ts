@@ -183,6 +183,7 @@ describe("room", () => {
     must(room, a, { t: "pause" });
     expect(planTuning(room, 0)).not.toBe("playing");
   });
+
   it("gives out points and starts the next round with an exchange", () => {
     const room = createRoom("1234", 0);
     const a = seat(room, "a");
