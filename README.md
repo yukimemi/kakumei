@@ -36,7 +36,7 @@ pnpm play      # ビルドして http://<PCのIP>:8787 で公開
 
 ## 公開する
 
-`main` に入ると GitHub Actions が https://kakumei.oshilink.workers.dev に公開する。リポジトリのシークレット `CLOUDFLARE_API_TOKEN` が必要。
+`main` に入ると GitHub Actions が https://kakumei.yukimemi.party に公開する(以前の https://kakumei.oshilink.workers.dev も使える)。リポジトリのシークレット `CLOUDFLARE_API_TOKEN` が必要。
 
 Cloudflare Workers と Durable Objects で動く。手元から公開するなら:
 
