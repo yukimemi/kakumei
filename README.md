@@ -6,6 +6,8 @@
   <img src="assets/demo.gif" alt="2台のスマホで遊ぶ様子。パパが4枚出しで革命を起こすと、両方の画面が同時に赤く染まり、カードの強さがひっくり返る。最後はパパが一抜けして大富豪になる。" width="792">
 </p>
 
+> **[yukimemi.party](https://yukimemi.party) に引っ越しました。** 同じ部屋のままほかのゲームにも替えられます。続きは [yukimemi/party](https://github.com/yukimemi/party) で。このアプリは、前からある部屋の続きのためだけに残しています。
+
 スマホを持ち寄って遊ぶ大富豪の PWA。1人が部屋をつくり、残りは QR コードか4桁の番号で参加する。
 
 - 2〜8人。足りない席は CPU が座る
@@ -53,8 +55,6 @@ pnpm dev          # 画面 (/api は上に中継)
 pnpm lint && pnpm build && pnpm test
 ```
 
-上の GIF は `pnpm build && pnpm demo` で撮り直せる(ffmpeg が必要。ブラウザがなければ先に `pnpm exec playwright-core install chromium`)。`main` の画面やルールが変わると、GitHub Actions が撮り直して PR を出す。
-
 | 場所 | 中身 |
 |---|---|
 | `src/game/` | ルール、合法手、CPU。画面とサーバーの両方が使う |
@@ -63,4 +63,3 @@ pnpm lint && pnpm build && pnpm test
 | `src/net/` | 接続と時計合わせ |
 | `src/audio/` | 合成音源、BGM、効果音 |
 | `src/fx/` | 演出 |
-| `scripts/demo/` | README の GIF の録画。`story.ts` が見せ場を決める |
